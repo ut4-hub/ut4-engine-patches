@@ -1,0 +1,226 @@
+diff --git a/Engine/Config/BaseEngine.ini b/Engine/Config/BaseEngine.ini
+index ef49dcd8fcdf..b84ec4dc1cab 100644
+--- a/Engine/Config/BaseEngine.ini
++++ b/Engine/Config/BaseEngine.ini
+@@ -3992,3 +3992,23 @@ bUseSimplifiedUserModel=True
+ [/Script/DownlinkBandwidthManager.DownlinkBandwidthManagerConfig]
+ RolloutPercentage=0
+ EnforceDistributionAllocation=False
++
++[InstalledPlatforms]
++HasInstalledPlatformInfo=true
+++InstalledPlatformConfigurations=(PlatformName="Linux", Configuration="Development", PlatformType="Editor", Architecture="x64", bCanBeDisplayed=False)
+++InstalledPlatformConfigurations=(PlatformName="Linux", Configuration="DebugGame", PlatformType="Editor", Architecture="x64", bCanBeDisplayed=False)
+++InstalledPlatformConfigurations=(PlatformName="Linux", Configuration="DebugGame", PlatformType="Game", Architecture="x64", RequiredFile="Engine/Binaries/Linux/UnrealGame.target", ProjectType="Any", bCanBeDisplayed=False)
+++InstalledPlatformConfigurations=(PlatformName="Linux", Configuration="Development", PlatformType="Game", Architecture="x64", RequiredFile="Engine/Binaries/Linux/UnrealGame.target", ProjectType="Any", bCanBeDisplayed=False)
+++InstalledPlatformConfigurations=(PlatformName="Linux", Configuration="Shipping", PlatformType="Game", Architecture="x64", RequiredFile="Engine/Binaries/Linux/UnrealGame-Linux-Shipping.target", ProjectType="Any", bCanBeDisplayed=False)
+++InstalledPlatformConfigurations=(PlatformName="LinuxArm64", Configuration="DebugGame", PlatformType="Game", Architecture="arm64", RequiredFile="Engine/Binaries/LinuxArm64/UnrealGame.target", ProjectType="Any", bCanBeDisplayed=False)
+++InstalledPlatformConfigurations=(PlatformName="LinuxArm64", Configuration="Development", PlatformType="Game", Architecture="arm64", RequiredFile="Engine/Binaries/LinuxArm64/UnrealGame.target", ProjectType="Any", bCanBeDisplayed=False)
+++InstalledPlatformConfigurations=(PlatformName="LinuxArm64", Configuration="Shipping", PlatformType="Game", Architecture="arm64", RequiredFile="Engine/Binaries/LinuxArm64/UnrealGame-LinuxArm64-Shipping.target", ProjectType="Any", bCanBeDisplayed=False)
+++InstalledPlatformConfigurations=(PlatformName="Android", Configuration="DebugGame", PlatformType="Game", Architecture="arm64", RequiredFile="Engine/Binaries/Android/UnrealGame.target", ProjectType="Any", bCanBeDisplayed=False)
+++InstalledPlatformConfigurations=(PlatformName="Android", Configuration="DebugGame", PlatformType="Game", Architecture="x64", RequiredFile="Engine/Binaries/Android/UnrealGame.target", ProjectType="Any", bCanBeDisplayed=False)
+++InstalledPlatformConfigurations=(PlatformName="Android", Configuration="Development", PlatformType="Game", Architecture="arm64", RequiredFile="Engine/Binaries/Android/UnrealGame.target", ProjectType="Any", bCanBeDisplayed=False)
+++InstalledPlatformConfigurations=(PlatformName="Android", Configuration="Development", PlatformType="Game", Architecture="x64", RequiredFile="Engine/Binaries/Android/UnrealGame.target", ProjectType="Any", bCanBeDisplayed=False)
+++InstalledPlatformConfigurations=(PlatformName="Android", Configuration="Shipping", PlatformType="Game", Architecture="arm64", RequiredFile="Engine/Binaries/Android/UnrealGame-Android-Shipping.target", ProjectType="Any", bCanBeDisplayed=False)
+++InstalledPlatformConfigurations=(PlatformName="Android", Configuration="Shipping", PlatformType="Game", Architecture="x64", RequiredFile="Engine/Binaries/Android/UnrealGame-Android-Shipping.target", ProjectType="Any", bCanBeDisplayed=False)
++
++[Analytics]
++UE4TypeOverride="Rocket"
+diff --git a/Engine/Plugins/EnhancedInput/Source/EnhancedInput/Private/EnhancedInputSubsystems.cpp b/Engine/Plugins/EnhancedInput/Source/EnhancedInput/Private/EnhancedInputSubsystems.cpp
+index 58fe54d7dcb7..acb7a1244289 100644
+--- a/Engine/Plugins/EnhancedInput/Source/EnhancedInput/Private/EnhancedInputSubsystems.cpp
++++ b/Engine/Plugins/EnhancedInput/Source/EnhancedInput/Private/EnhancedInputSubsystems.cpp
+@@ -72,14 +72,22 @@ void UEnhancedInputLocalPlayerSubsystem::PlayerControllerChanged(APlayerControll
+ 
+ UEnhancedPlayerInput* UEnhancedInputLocalPlayerSubsystem::GetPlayerInput() const
+ {
++	// During engine shutdown / final GC purge the owning World and PlayerController may
++	// already be destroyed; walking them here dereferences freed objects (crash in
++	// LocalPlayer/EnhancedInput subsystem teardown). Bail out once exit is underway.
++	if (IsEngineExitRequested())
++	{
++		return nullptr;
++	}
++
+ 	if (ULocalPlayer* LP = GetLocalPlayer())
+ 	{
+ 		if (APlayerController* PlayerController = LP->GetPlayerController(GetWorld()))
+ 		{
+-			return Cast<UEnhancedPlayerInput>(PlayerController->PlayerInput);	
++			return Cast<UEnhancedPlayerInput>(PlayerController->PlayerInput);
+ 		}
+ 	}
+-	
++
+ 	return nullptr;
+ }
+ 
+diff --git a/Engine/Plugins/Experimental/GPULightmass/Source/GPULightmass/Private/LightmapRenderer.cpp b/Engine/Plugins/Experimental/GPULightmass/Source/GPULightmass/Private/LightmapRenderer.cpp
+index 2280aa2a6442..331244042ab0 100644
+--- a/Engine/Plugins/Experimental/GPULightmass/Source/GPULightmass/Private/LightmapRenderer.cpp
++++ b/Engine/Plugins/Experimental/GPULightmass/Source/GPULightmass/Private/LightmapRenderer.cpp
+@@ -1946,7 +1946,7 @@ void FLightmapRenderer::Finalize(FRDGBuilder& GraphBuilder)
+ 	PendingTileRequests.Sort([](const FLightmapTileRequest& A, const FLightmapTileRequest& B) { 
+ 		return
+ 			A.RenderState.GetElementId() < B.RenderState.GetElementId() || 
+-			A.RenderState.GetElementId() == B.RenderState.GetElementId() && A.VirtualCoordinates.GetVirtualAddress() < B.VirtualCoordinates.GetVirtualAddress();
++			(A.RenderState.GetElementId() == B.RenderState.GetElementId() && A.VirtualCoordinates.GetVirtualAddress() < B.VirtualCoordinates.GetVirtualAddress());
+ 	});
+ 
+ 	// Alloc for tiles that need work
+diff --git a/Engine/Source/Editor/SwarmInterface/Private/SwarmInterfaceLocal.cpp b/Engine/Source/Editor/SwarmInterface/Private/SwarmInterfaceLocal.cpp
+index 02c56f7d5f27..1a276d6c2f03 100644
+--- a/Engine/Source/Editor/SwarmInterface/Private/SwarmInterfaceLocal.cpp
++++ b/Engine/Source/Editor/SwarmInterface/Private/SwarmInterfaceLocal.cpp
+@@ -243,7 +243,13 @@ int32 FSwarmInterfaceLocalImpl::SendMessage( const FMessage& Message )
+ 	{
+ 		MessageEndpoint->Publish(FMessageEndpoint::MakeMessage<FSwarmPingMessage>(), EMessageScope::Network);
+ 		
+-		FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
++		// Only the thread that owns the game-thread task queue may pump it. Lightmass worker threads
++		// also land here while the recipient is still being discovered; pumping from them trips
++		// check(CurrentThread == GetCurrentThread()) in TaskGraph and crashes the whole build.
++		if (IsInGameThread())
++		{
++			FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
++		}
+ 		FPlatformProcess::Sleep(0.5f);
+ 
+ 		double TimeWaitingSec = FPlatformTime::Seconds() - TimeStartedWaiting;
+diff --git a/Engine/Source/Programs/UnrealLightmass/Private/Launch/UnrealLightmass.cpp b/Engine/Source/Programs/UnrealLightmass/Private/Launch/UnrealLightmass.cpp
+index 4d9f21eeb1c3..1326e81d2a5b 100644
+--- a/Engine/Source/Programs/UnrealLightmass/Private/Launch/UnrealLightmass.cpp
++++ b/Engine/Source/Programs/UnrealLightmass/Private/Launch/UnrealLightmass.cpp
+@@ -8,6 +8,7 @@
+ #include "UnitTest.h"
+ #include "LightmassSwarm.h"
+ #include "HAL/ExceptionHandling.h"
++#include "HAL/ThreadingBase.h"
+ #include "RequiredProgramMainCPPInclude.h"
+ #include "LMDebug.h"
+ #include "LMHelpers.h"
+@@ -65,6 +66,13 @@ int LightmassMain(int argc, ANSICHAR* argv[])
+ {
+ 	GStartupTime = FPlatformTime::Seconds();
+ 
++	// UE-230629 (Linux variant): clear the EStaticInit task tag on the initial thread before engine
++	// init. Lightmass never tags a game thread (IsInGameThread() must stay permissively true on all
++	// threads for the local swarm/messaging pumps), but FEngineLoop::PreInit constructs
++	// FTaskTagScope(ETaskTag::EStaticInit) which asserts if the thread is still tagged EStaticInit.
++	// Epic fixed this on Mac by skipping that scope; clearing the tag here has the same effect.
++	FTaskTagScope::SetTagNone();
++
+ 	// Create lightmass log file
+ 	GLog->AddOutputDevice( FLightmassLog::Get() );
+ 
+@@ -84,6 +92,15 @@ int LightmassMain(int argc, ANSICHAR* argv[])
+ 		CommandLine += TEXT(" -Messaging");
+ 	}
+ 
++	// Deterministic editor<->lightmass discovery: on hosts with many interfaces (docker bridges etc.)
++	// UDP multicast discovery is unreliable. Bind unicast to loopback and announce to the editor via a
++	// well-known static endpoint (the editor commandlet is launched with
++	// -UDPMESSAGING_TRANSPORT_UNICAST=127.0.0.1:16665). Multicast stays enabled as a fallback.
++	if (!CommandLine.Contains(TEXT("-UDPMESSAGING_TRANSPORT_STATIC=")))
++	{
++		CommandLine += TEXT(" -UDPMESSAGING_TRANSPORT_UNICAST=127.0.0.1:0 -UDPMESSAGING_TRANSPORT_STATIC=127.0.0.1:16665");
++	}
++
+ 	// Don't spew all log messages to console (unless user has specified "-stdout" on command line)
+ 	if (!FParse::Param(*CommandLine, TEXT("-stdout")))
+ 	{
+diff --git a/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacApplication.cpp b/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacApplication.cpp
+index a1db0195483a..90337368297c 100644
+--- a/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacApplication.cpp
++++ b/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacApplication.cpp
+@@ -51,7 +51,7 @@ extern "C" bool MTDeviceIsBuiltIn(void*);
+ 
+ namespace MacApplicationCVars
+ {
+-	static bool bUseNewMouseControllerForMovement = true;
++	static bool bUseNewMouseControllerForMovement = false; // UE5-PORT(mac-input): GCMouse mouseMovedHandler delivers zero movement deltas under cursor capture on macOS (Apple GameController regression), so FPS mouse-look was dead. Use the legacy AppKit NSEvent delta path.
+ 	static FAutoConsoleVariableRef CVarUseNewMouseControllerMovement(
+ 		TEXT("Slate.MacUseNewMouseControllerMovement"),
+ 		bUseNewMouseControllerForMovement,
+diff --git a/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacPlatformApplicationMisc.cpp b/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacPlatformApplicationMisc.cpp
+index 40ed782b91b9..3217d8169d02 100644
+--- a/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacPlatformApplicationMisc.cpp
++++ b/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacPlatformApplicationMisc.cpp
+@@ -259,7 +259,21 @@ void FMacPlatformApplicationMisc::PreInit()
+ {
+ 	SCOPED_AUTORELEASE_POOL;
+ 
+-	// We don't support running from case-sensitive file systems on Mac yet
++	// UE5-PORT(mac): Epic refuses to run from a case-sensitive volume, via a modal NSAlert
++	// followed by exit(1). Downgraded to a warning here for two reasons:
++	//
++	//  1. It is unusable in automation. The alert is raised during PreInit, before
++	//     -unattended is honoured, so a headless cook/commandlet parks forever on a modal
++	//     dialog nobody can click instead of failing. Diagnosed exactly that: the cook sat
++	//     at 6% CPU for 27 minutes in -[NSAlert runModal].
++	//  2. The check cannot be worked around from the caller. LaunchEngineLoop calls
++	//     SetCurrentWorkingDirectoryToBaseDir() before this runs, so the CWD tested is
++	//     always the install location, no matter what the launching shell sets.
++	//
++	// This project already builds, cooks and runs on Linux, whose filesystem is
++	// case-sensitive, so asset path casing is correct by construction -- which is the
++	// actual failure this guard exists to prevent. Our Mac tree lives on a case-sensitive
++	// APFS image deliberately, to stay consistent with the Linux build.
+ 	NSURL* CurrentWorkingDirURL = [NSURL fileURLWithPath:[[NSFileManager defaultManager] currentDirectoryPath] isDirectory:YES];
+ 	if (CurrentWorkingDirURL)
+ 	{
+@@ -268,16 +282,9 @@ void FMacPlatformApplicationMisc::PreInit()
+ 		{
+ 			if ([VolumeSupportsCaseSensitive boolValue])
+ 			{
+-				MainThreadCall(^{
+-					NSAlert* AlertPanel = [NSAlert new];
+-					[AlertPanel setAlertStyle:NSAlertStyleCritical];
+-					[AlertPanel setInformativeText:[NSString stringWithFormat:@"Please install the application on a drive formatted as case-insensitive."]];
+-					[AlertPanel setMessageText:@"Unreal Engine does not support running from case-sensitive file systems."];
+-					[AlertPanel addButtonWithTitle:@"Quit"];
+-					[AlertPanel runModal];
+-					[AlertPanel release];
+-					exit(1);
+-				});
++				fprintf(stderr,
++					"WARNING: running from a case-sensitive file system, which Epic does not support on Mac. "
++					"Continuing anyway (UE5-PORT); watch for assets that fail to load only on Mac.\n");
+ 			}
+ 		}
+ 	}
+diff --git a/Engine/Source/Runtime/CoreUObject/Private/UObject/LazyObjectPtr.cpp b/Engine/Source/Runtime/CoreUObject/Private/UObject/LazyObjectPtr.cpp
+index ded174a130fa..bd37dce5a5f5 100644
+--- a/Engine/Source/Runtime/CoreUObject/Private/UObject/LazyObjectPtr.cpp
++++ b/Engine/Source/Runtime/CoreUObject/Private/UObject/LazyObjectPtr.cpp
+@@ -144,8 +144,9 @@ void FLazyObjectPtr::PossiblySerializeObjectGuid(UObject *Object, FStructuredArc
+ 			const bool bLoadedForDiff = Package->HasAnyPackageFlags(PKG_ForDiffing);
+ 			if (!bLoadedForDiff && (!(UnderlyingArchive.GetPortFlags() & PPF_Duplicate) || (UnderlyingArchive.GetPortFlags() & PPF_DuplicateForPIE)))
+ 			{
+-				check(!Guid.IsDefault());
+-				UObject* OtherObject = Guid.ResolveObject();
++				// UT4 port: legacy/cross-platform cooked content can serialize a default
++				// lazy-object GUID; resolve to null instead of asserting (was check(!Guid.IsDefault())).
++				UObject* OtherObject = Guid.IsDefault() ? nullptr : Guid.ResolveObject();
+ 				if (OtherObject != Object) // on undo/redo, the object (potentially) already exists
+ 				{
+ 					const bool bDuplicate = OtherObject != nullptr;
+diff --git a/Engine/Source/Runtime/VulkanRHI/Private/VulkanSwapChain.cpp b/Engine/Source/Runtime/VulkanRHI/Private/VulkanSwapChain.cpp
+index b5e8d67acbd3..29b863088d6c 100644
+--- a/Engine/Source/Runtime/VulkanRHI/Private/VulkanSwapChain.cpp
++++ b/Engine/Source/Runtime/VulkanRHI/Private/VulkanSwapChain.cpp
+@@ -521,7 +521,13 @@ FVulkanSwapChain* FVulkanSwapChain::Create(
+ 		UE_LOGF(LogVulkanRHI, Warning, "VkSurfaceCapabilitiesKHR returned [%u,%u] image count, requested %u", 
+ 			SurfProperties.minImageCount, SurfProperties.maxImageCount, *InOutDesiredNumBackBuffers);
+ 	}
+-	const uint32 DesiredNumBuffers = SurfProperties.maxImageCount > 0 ? FMath::Clamp(*InOutDesiredNumBackBuffers, SurfProperties.minImageCount, SurfProperties.maxImageCount) : *InOutDesiredNumBackBuffers;
++	// UE5 port fix: when maxImageCount==0 (unlimited, as Wayland/RADV reports [4,0]),
++	// the original code used the requested count verbatim, ignoring minImageCount.
++	// Requesting 3 when the surface requires a minimum of 4 creates an undersized
++	// swapchain -> present/acquire starves -> the render (or -onethread) thread
++	// blocks in present, stops pumping the window event loop, and the compositor
++	// marks the app "not responding" and withholds input. Respect the minimum.
++	const uint32 DesiredNumBuffers = SurfProperties.maxImageCount > 0 ? FMath::Clamp(*InOutDesiredNumBackBuffers, SurfProperties.minImageCount, SurfProperties.maxImageCount) : FMath::Max(*InOutDesiredNumBackBuffers, SurfProperties.minImageCount);
+ 
+ 	const uint32 SizeX = FVulkanPlatform::SupportsQuerySurfaceProperties() ? (SurfProperties.currentExtent.width == 0xFFFFFFFF ? Width : SurfProperties.currentExtent.width) : Width;
+ 	const uint32 SizeY = FVulkanPlatform::SupportsQuerySurfaceProperties() ? (SurfProperties.currentExtent.height == 0xFFFFFFFF ? Height : SurfProperties.currentExtent.height) : Height;
