@@ -1,0 +1,48 @@
+From 35e087fadeec298982e9018241f1c3d3dfb49c1e Mon Sep 17 00:00:00 2001
+From: Lucas Pick <lucaspick@gmail.com>
+Date: Sat, 1 Aug 2026 13:06:44 -0500
+Subject: [PATCH] Fix EnhancedInput exit-crash: guard GetPlayerInput during
+ engine shutdown
+
+UEnhancedInputLocalPlayerSubsystem::GetPlayerInput() walked the owning World /
+PlayerController during the exit-time GC purge (ULocalPlayer teardown ->
+ValidateTrackedMappingContextsAreUnregistered), dereferencing already-freed objects
+(SIGSEGV on 0xdd fill). Bail out early when IsEngineExitRequested(); no gameplay
+impact (only true after exit is requested), and the sole shutdown caller is a
+debug leak-check.
+---
+ .../Private/EnhancedInputSubsystems.cpp              | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/Engine/Plugins/EnhancedInput/Source/EnhancedInput/Private/EnhancedInputSubsystems.cpp b/Engine/Plugins/EnhancedInput/Source/EnhancedInput/Private/EnhancedInputSubsystems.cpp
+index 58fe54d7d..acb7a1244 100644
+--- a/Engine/Plugins/EnhancedInput/Source/EnhancedInput/Private/EnhancedInputSubsystems.cpp
++++ b/Engine/Plugins/EnhancedInput/Source/EnhancedInput/Private/EnhancedInputSubsystems.cpp
+@@ -72,14 +72,22 @@ void UEnhancedInputLocalPlayerSubsystem::PlayerControllerChanged(APlayerControll
+ 
+ UEnhancedPlayerInput* UEnhancedInputLocalPlayerSubsystem::GetPlayerInput() const
+ {
++	// During engine shutdown / final GC purge the owning World and PlayerController may
++	// already be destroyed; walking them here dereferences freed objects (crash in
++	// LocalPlayer/EnhancedInput subsystem teardown). Bail out once exit is underway.
++	if (IsEngineExitRequested())
++	{
++		return nullptr;
++	}
++
+ 	if (ULocalPlayer* LP = GetLocalPlayer())
+ 	{
+ 		if (APlayerController* PlayerController = LP->GetPlayerController(GetWorld()))
+ 		{
+-			return Cast<UEnhancedPlayerInput>(PlayerController->PlayerInput);	
++			return Cast<UEnhancedPlayerInput>(PlayerController->PlayerInput);
+ 		}
+ 	}
+-	
++
+ 	return nullptr;
+ }
+ 
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,0 +1,126 @@
+diff --git a/Engine/Build/Build.version b/Engine/Build/Build.version
+index df29e76f2..cf7fd7363 100644
+--- a/Engine/Build/Build.version
++++ b/Engine/Build/Build.version
+@@ -2,10 +2,9 @@
+ 	"MajorVersion": 5,
+ 	"MinorVersion": 8,
+ 	"PatchVersion": 0,
+-	"Changelist": 0,
++	"Changelist": 55116800,
+ 	"CompatibleChangelist": 0,
+ 	"IsLicenseeVersion": 0,
+-	"IsPromotedBuild": 0,
+-	"BranchName": "UE5"
++	"IsPromotedBuild": 1,
++	"BranchName": "++UE5+Release-5.8"
+ }
+-
+diff --git a/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacApplication.cpp b/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacApplication.cpp
+index a1db01954..efe8fc7d5 100644
+--- a/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacApplication.cpp
++++ b/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacApplication.cpp
+@@ -51,7 +51,7 @@ extern "C" bool MTDeviceIsBuiltIn(void*);
+ 
+ namespace MacApplicationCVars
+ {
+-	static bool bUseNewMouseControllerForMovement = true;
++	static bool bUseNewMouseControllerForMovement = false; // UE5-PORT(mac-input): GCMouse mouseMovedHandler never fires under CoreGraphics capture (confirmed: 0 handler events in-game), so look was dead. Use legacy AppKit NSEvent delta path.
+ 	static FAutoConsoleVariableRef CVarUseNewMouseControllerMovement(
+ 		TEXT("Slate.MacUseNewMouseControllerMovement"),
+ 		bUseNewMouseControllerForMovement,
+diff --git a/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacPlatformApplicationMisc.cpp b/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacPlatformApplicationMisc.cpp
+index 40ed782b9..3217d8169 100644
+--- a/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacPlatformApplicationMisc.cpp
++++ b/Engine/Source/Runtime/ApplicationCore/Private/Mac/MacPlatformApplicationMisc.cpp
+@@ -259,7 +259,21 @@ void FMacPlatformApplicationMisc::PreInit()
+ {
+ 	SCOPED_AUTORELEASE_POOL;
+ 
+-	// We don't support running from case-sensitive file systems on Mac yet
++	// UE5-PORT(mac): Epic refuses to run from a case-sensitive volume, via a modal NSAlert
++	// followed by exit(1). Downgraded to a warning here for two reasons:
++	//
++	//  1. It is unusable in automation. The alert is raised during PreInit, before
++	//     -unattended is honoured, so a headless cook/commandlet parks forever on a modal
++	//     dialog nobody can click instead of failing. Diagnosed exactly that: the cook sat
++	//     at 6% CPU for 27 minutes in -[NSAlert runModal].
++	//  2. The check cannot be worked around from the caller. LaunchEngineLoop calls
++	//     SetCurrentWorkingDirectoryToBaseDir() before this runs, so the CWD tested is
++	//     always the install location, no matter what the launching shell sets.
++	//
++	// This project already builds, cooks and runs on Linux, whose filesystem is
++	// case-sensitive, so asset path casing is correct by construction -- which is the
++	// actual failure this guard exists to prevent. Our Mac tree lives on a case-sensitive
++	// APFS image deliberately, to stay consistent with the Linux build.
+ 	NSURL* CurrentWorkingDirURL = [NSURL fileURLWithPath:[[NSFileManager defaultManager] currentDirectoryPath] isDirectory:YES];
+ 	if (CurrentWorkingDirURL)
+ 	{
+@@ -268,16 +282,9 @@ void FMacPlatformApplicationMisc::PreInit()
+ 		{
+ 			if ([VolumeSupportsCaseSensitive boolValue])
+ 			{
+-				MainThreadCall(^{
+-					NSAlert* AlertPanel = [NSAlert new];
+-					[AlertPanel setAlertStyle:NSAlertStyleCritical];
+-					[AlertPanel setInformativeText:[NSString stringWithFormat:@"Please install the application on a drive formatted as case-insensitive."]];
+-					[AlertPanel setMessageText:@"Unreal Engine does not support running from case-sensitive file systems."];
+-					[AlertPanel addButtonWithTitle:@"Quit"];
+-					[AlertPanel runModal];
+-					[AlertPanel release];
+-					exit(1);
+-				});
++				fprintf(stderr,
++					"WARNING: running from a case-sensitive file system, which Epic does not support on Mac. "
++					"Continuing anyway (UE5-PORT); watch for assets that fail to load only on Mac.\n");
+ 			}
+ 		}
+ 	}
+diff --git a/Engine/Source/Runtime/Core/Private/HAL/LLM/LLM.cpp b/Engine/Source/Runtime/Core/Private/HAL/LLM/LLM.cpp
+index 664d707d8..3fe1202ff 100644
+--- a/Engine/Source/Runtime/Core/Private/HAL/LLM/LLM.cpp
++++ b/Engine/Source/Runtime/Core/Private/HAL/LLM/LLM.cpp
+@@ -2375,7 +2375,12 @@ void FLLMGlobals::ProcessCommandLineInner(const TCHAR* CmdLine)
+ 		bCsvWriterEnabled = false;
+ 		bTraceWriterEnabled = false;
+ 		bCanEnable = false; // Reenabling after a clear is not implemented
+-		Clear();
++		// UT58 fix: do NOT Clear() here. On platforms with multithreaded premain (Mac/Cocoa),
++		// the OS main thread can be inside an FLLMScope (e.g. during _sendFinishLaunchingNotification)
++		// while the game thread runs this teardown. Clear() deletes the per-thread states without
++		// resetting other threads' TLS pointers, so the straddling scope's PopTag then dereferences
++		// freed memory -> intermittent SIGSEGV at startup. Intentionally keep (leak) the bootstrap
++		// tracker allocations instead; the tracker is disabled above so no further tracking occurs.
+ 		return;
+ 	}
+ 	CSV_METADATA(TEXT("LLM"), TEXT("1"));
+diff --git a/Engine/Source/Runtime/CoreUObject/Private/UObject/LazyObjectPtr.cpp b/Engine/Source/Runtime/CoreUObject/Private/UObject/LazyObjectPtr.cpp
+index ded174a13..bd37dce5a 100644
+--- a/Engine/Source/Runtime/CoreUObject/Private/UObject/LazyObjectPtr.cpp
++++ b/Engine/Source/Runtime/CoreUObject/Private/UObject/LazyObjectPtr.cpp
+@@ -144,8 +144,9 @@ void FLazyObjectPtr::PossiblySerializeObjectGuid(UObject *Object, FStructuredArc
+ 			const bool bLoadedForDiff = Package->HasAnyPackageFlags(PKG_ForDiffing);
+ 			if (!bLoadedForDiff && (!(UnderlyingArchive.GetPortFlags() & PPF_Duplicate) || (UnderlyingArchive.GetPortFlags() & PPF_DuplicateForPIE)))
+ 			{
+-				check(!Guid.IsDefault());
+-				UObject* OtherObject = Guid.ResolveObject();
++				// UT4 port: legacy/cross-platform cooked content can serialize a default
++				// lazy-object GUID; resolve to null instead of asserting (was check(!Guid.IsDefault())).
++				UObject* OtherObject = Guid.IsDefault() ? nullptr : Guid.ResolveObject();
+ 				if (OtherObject != Object) // on undo/redo, the object (potentially) already exists
+ 				{
+ 					const bool bDuplicate = OtherObject != nullptr;
+diff --git a/Engine/Source/Runtime/Engine/Private/GameViewportClient.cpp b/Engine/Source/Runtime/Engine/Private/GameViewportClient.cpp
+index 30766008e..01d5c4296 100644
+--- a/Engine/Source/Runtime/Engine/Private/GameViewportClient.cpp
++++ b/Engine/Source/Runtime/Engine/Private/GameViewportClient.cpp
+@@ -876,6 +876,9 @@ bool UGameViewportClient::InputAxis(const FInputKeyEventArgs& InArgs)
+ 			if (!bResult)
+ 			{
+ 				ULocalPlayer* const TargetPlayer = GEngine->GetLocalPlayerFromInputDevice(this, MutableEventArgs.InputDevice);
++				if ((MutableEventArgs.Key == EKeys::MouseX || MutableEventArgs.Key == EKeys::MouseY) && Delta != 0.0f)
++				{
++				}
+ 				if (TargetPlayer && TargetPlayer->PlayerController)
+ 				{
+ 					bResult = TargetPlayer->PlayerController->InputKey(MutableEventArgs);
