@@ -20,3 +20,12 @@ git apply -3 ut4-ue59-engine.patch        # in a 5.9.0-release checkout
 
 Dropped vs 5.8.4: `GameViewportClient.cpp` (empty debug block) and `AppleMouseController.cpp` (log line only).
 Game-side 5.9 changes live in `ut4-hub/UnrealTournament` branch **`ue5.9-port`**.
+
+## Server-only addition: `ut4-ue59-soundwave-server.patch` (2 files, apply after the main patch)
+
+| File | Why |
+|---|---|
+| `Engine/Private/SoundWave.cpp` | `USoundWave::Serialize`: the reader of cooked data now follows how the asset was cooked. Before, a dedicated server always assumed the non-streaming layout (`!IsRunningDedicatedServer()` gated `bSupportsStreaming`), but our published map paks are cooked by the client target, whose sound waves carry the streaming layout (`CompressedDataGuid`, then streamed platform data). A server loading those read the GUID as the number of formats and crashed (14 of 53 published FR maps). Nothing in the data names the layout, but its first int32 does: `NumFormats` (inline layout, 0 or 1) versus the first int32 of a valid `CompressedDataGuid`. Only a dedicated server loading cooked data peeks, so client reading and existing server-cooked data (inline, 0 formats) are unchanged. |
+| `Engine/Private/AudioDerivedData.cpp` | `USoundWave::SerializeCookedPlatformData`: the `check(!IsServerOnly())` is relaxed for loading, so a server can read (and keep, never save) streaming-layout data. |
+
+Known limit: a streaming-layout asset whose `CompressedDataGuid` starts with 0 or 1 (probability about 2e-9 per asset, and a valid GUID is never all zero) would be read as inline. Built into the server image as one binary; no new cook needed.

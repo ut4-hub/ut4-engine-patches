@@ -1,0 +1,76 @@
+diff -ruN a/Engine/Source/Runtime/Engine/Private/AudioDerivedData.cpp b/Engine/Source/Runtime/Engine/Private/AudioDerivedData.cpp
+--- a/Engine/Source/Runtime/Engine/Private/AudioDerivedData.cpp	2026-12-25 17:17:52.434702234 -0600
++++ b/Engine/Source/Runtime/Engine/Private/AudioDerivedData.cpp	2026-12-25 17:17:52.436702231 -0600
+@@ -2462,7 +2462,8 @@
+ 	else
+ #endif // #if WITH_EDITORONLY_DATA
+ 	{
+-		check(!FPlatformProperties::IsServerOnly());
++		// UT4: a server may load client-cooked data in the streaming layout (see USoundWave::Serialize); it reads and keeps it, never saves
++		check(!FPlatformProperties::IsServerOnly() || Ar.IsLoading());
+ 
+ 		CleanupCachedRunningPlatformData();
+ 
+diff -ruN a/Engine/Source/Runtime/Engine/Private/SoundWave.cpp b/Engine/Source/Runtime/Engine/Private/SoundWave.cpp
+--- a/Engine/Source/Runtime/Engine/Private/SoundWave.cpp	2026-12-25 17:17:52.422702249 -0600
++++ b/Engine/Source/Runtime/Engine/Private/SoundWave.cpp	2026-12-25 17:17:52.424702246 -0600
+@@ -1657,6 +1657,9 @@
+ 	}
+ #endif
+ 
++	// UT4: set below for cooked data; see the comment there
++	bool bStreamingLayout = false;
++
+ 	if (bCooked)
+ 	{
+ #if WITH_EDITOR
+@@ -1670,8 +1673,27 @@
+ 		}
+ #endif
+ 
+-		// Only want to cook/load full data if we don't support streaming
+-		if (!bShouldStreamSound || !bSupportsStreaming)
++		bStreamingLayout = bShouldStreamSound && bSupportsStreaming;
++
++		// UT4: which layout cooked data has is decided by how the asset was cooked, never by the kind of process reading it.
++		// The two layouts differ only in what follows the cue points:
++		//   inline:    FFormatContainer (int32 NumFormats, which is 0 or 1), then CompressedDataGuid
++		//   streaming: CompressedDataGuid, then the streamed platform data
++		// A dedicated server cannot know which one it is given: it reads server-cooked data (inline, no audio) and also
++		// client-cooked map paks (streaming). Nothing in the data names the layout, but its first int32 tells: NumFormats is
++		// 0 or 1, while the first int32 of a valid CompressedDataGuid is practically never that small. Only a dedicated server
++		// loading cooked data looks, so reading on clients and the server-cooked data servers read today are unchanged.
++		if (Ar.IsLoading() && IsRunningDedicatedServer() && !Ar.IsObjectReferenceCollector())
++		{
++			const int64 LayoutPeekPos = Ar.Tell();
++			int32 LayoutPeek = 0;
++			Ar << LayoutPeek;
++			Ar.Seek(LayoutPeekPos);
++			bStreamingLayout = (LayoutPeek < 0 || LayoutPeek > 1);
++		}
++
++		// Only want to cook/load full data if the data is not in the streaming layout
++		if (!bStreamingLayout)
+ 		{
+ 			if (Ar.IsCooking())
+ 			{
+@@ -1753,16 +1775,10 @@
+ 	}
+ #endif //WITH_EDITORONLY_DATA	
+ 	
+-	if (bShouldStreamSound)
++	if (bCooked && bStreamingLayout)
+ 	{
+-		if (bCooked)
+-		{
+-			// only cook/load streaming data if it's supported
+-			if (bSupportsStreaming)
+-			{
+-				SerializeCookedPlatformData(Ar);
+-			}
+-		}
++		// only cook/load streaming data if it's supported (see bStreamingLayout)
++		SerializeCookedPlatformData(Ar);
+ 	}
+ 
+ 	if (!(IsTemplate() || IsRunningDedicatedServer()) && Ar.IsLoading())
